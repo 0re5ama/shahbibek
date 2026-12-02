@@ -1,9 +1,7 @@
 <div id="auth">
-    <label>
-        <span>Enter your six-digit authenticator code</span>
-        <input id="totp-code" type="password" inputmode="numeric" autocomplete="off"
-            autocapitalize="none" spellcheck="false" aria-describedby="auth-status">
-    </label>
+    <input id="totp-code" type="password" inputmode="numeric" autocomplete="one-time-code"
+        autocapitalize="none" spellcheck="false" aria-label="Six-digit authenticator code"
+        aria-describedby="auth-status" disabled>
     <p id="auth-status" role="status"></p>
-    <noscript>JavaScript is required to sign in.</noscript>
+    <noscript>Enable JavaScript to sign in.</noscript>
 </div>

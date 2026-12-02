@@ -182,17 +182,6 @@ impl Auth {
         code: &str,
     ) -> Result<(Outcome, Option<Token>), Failure> {
         let mut tx = self.pool.begin().await.map_err(db_failure)?;
-        // Verification and rotation take the credential lock before modifying sessions.
-        // This also serializes use of a time step across different browsers and processes.
-        let credential: Credential = sqlx::query_as(
-            "SELECT encrypted_seed, last_used_step FROM auth_totp_credential
-             WHERE singleton FOR UPDATE",
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_failure)?
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-
         sqlx::query(
             "INSERT INTO auth_totp_attempt (browser_id, expires_at)
              VALUES ($1, clock_timestamp() + make_interval(secs => $2))
@@ -216,6 +205,16 @@ impl Auth {
             return Ok((Outcome::Rejected, None));
         }
 
+        // Verification and rotation both lock the credential before modifying sessions.
+        // This serializes use of a time step across browsers and server processes.
+        let credential: Credential = sqlx::query_as(
+            "SELECT encrypted_seed, last_used_step FROM auth_totp_credential
+             WHERE singleton FOR UPDATE",
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_failure)?
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let seed = credentials::decrypt(&credential.encrypted_seed, &self.key)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let current = credentials::current_step().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;

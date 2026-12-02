@@ -26,7 +26,7 @@ Open the Vite URL printed by the script. Vite proxies the public pages, dashboar
 cargo run --locked -- --env-file .env setup-totp
 ```
 
-Add the displayed setup key to your authenticator and confirm with its current code. Wait for the next code before signing in. Focus the sign-in hint and enter six digits. The page submits on the sixth digit and supports Backspace while entering the code. Five failed codes lock that browser out for three hours. A successful sign-in lasts three hours.
+Add the displayed setup key to your authenticator and confirm with its current code. Wait for the next code before signing in. Select “Are you Bibek?” and enter six digits. The page submits on the sixth digit and supports Backspace while entering the code. Five failed codes lock that browser out for three hours. A successful sign-in lasts three hours.
 
 ## Validation
 

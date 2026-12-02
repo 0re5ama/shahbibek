@@ -411,7 +411,7 @@
         ctx.clearRect(0, 0, width, height);
         const motion = !reducedMotion.matches && !danger;
         const pulse = motion ? wave(now - submittedAt, 420) : 0;
-        const resolve = motion ? ease((now - authenticatedAt) / 550) : 0;
+        const resolve = motion && Number.isFinite(authenticatedAt) ? ease((now - authenticatedAt) / 550) : 0;
         const radius = Math.hypot(width, height) / 2;
         for (const [index, shape] of shapes.entries()) {
             if (dtFactor) shape.update(dtFactor);

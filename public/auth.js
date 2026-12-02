@@ -4,8 +4,8 @@
     const status = document.getElementById('auth-status');
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
-    const tabs = new BroadcastChannel('shahbibek-auth');
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let tabs;
     let initialized = false;
     let stopped = false;
 
@@ -16,15 +16,16 @@
     function stop() {
         stopped = true;
         listeners.abort();
-        tabs.close();
+        tabs?.close();
         field.value = '';
         field.disabled = true;
-        field.closest('label').hidden = true;
+        field.hidden = true;
     }
 
     function finish(state, announce = true) {
         if (announce) tabs.postMessage(state);
         stop();
+        status.textContent = '';
         if (state === 'authenticated') {
             document.body.dataset.page = 'authenticated';
             feedback('authenticated');
@@ -46,10 +47,6 @@
         }
     }
 
-    tabs.addEventListener('message', ({ data }) => {
-        if (data === 'authenticated' || data === 'rejected') finish(data, false);
-    }, options);
-
     function post(path, code) {
         const request = {
             method: 'POST',
@@ -68,6 +65,7 @@
     function fail(message) {
         stop();
         feedback('progress', 0);
+        status.classList.add('visible');
         status.textContent = message;
     }
 
@@ -103,6 +101,7 @@
                 feedback('incorrect');
                 const attempts = result.remaining === 1 ? 'attempt' : 'attempts';
                 status.textContent = `Code incorrect. ${result.remaining} ${attempts} left.`;
+                status.classList.add('attempt-feedback');
                 field.readOnly = false;
             } else if (result.state === 'authenticated' || result.state === 'rejected') {
                 finish(result.state);
@@ -116,18 +115,37 @@
         }
     }
 
-    if (!navigator.locks) {
+    if (!navigator.locks || !window.BroadcastChannel || !AbortSignal.any || !AbortSignal.timeout) {
         fail('Use a supported browser over a secure connection.');
         return;
     }
-    field.addEventListener('input', (event) => {
+    tabs = new BroadcastChannel('shahbibek-auth');
+    tabs.addEventListener('message', ({ data }) => {
+        if (data === 'authenticated' || data === 'rejected') finish(data, false);
+    }, options);
+    field.disabled = false;
+    if (!matchMedia('(pointer: coarse)').matches) {
+        field.focus({ preventScroll: true });
+        window.addEventListener('focus', () => {
+            if (!stopped && !field.readOnly && (document.activeElement === document.body || document.activeElement === field)) {
+                field.focus({ preventScroll: true });
+            }
+        }, options);
+    }
+    function readInput(event) {
         if (!event.isTrusted || event.isComposing || field.readOnly) return;
         const digits = field.value.replace(/[^0-9]/g, '');
+        if (digits.length > 0) {
+            status.textContent = '';
+            status.classList.remove('attempt-feedback');
+        }
         // Leave overlong input available for editing and require exactly six digits.
         if (field.value !== digits) field.value = digits;
         feedback('progress', Math.min(digits.length, 6));
         if (digits.length === 6) void submit(digits);
-    }, options);
+    }
+    field.addEventListener('input', readInput, options);
+    field.addEventListener('compositionend', readInput, options);
     window.addEventListener('pagehide', () => {
         field.value = '';
         feedback('progress', 0);

@@ -461,6 +461,10 @@ async fn upgrades_previously_migrated_database_without_rewriting_legacy_schema(p
             .contains("You are not Bibek")
     );
     assert_eq!(
+        body(verify(&browser, &cookies, "012345").await).await,
+        r#"{"state":"rejected"}"#
+    );
+    assert_eq!(
         send(
             &browser,
             "GET",
