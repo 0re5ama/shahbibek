@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-[#0d0506]">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>You are not Bibek</title>
+
+    <!-- Load Playfair Display Serif (weights 400 & 500) from Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        serif: ['"Playfair Display"', 'Georgia', '"Times New Roman"', 'serif'],
+                    }
+                }
+            }
+        };
+    </script>
+</head>
+<body class="h-full m-0 p-0 bg-[#0d0506] bg-[radial-gradient(circle_at_center,_#1c080b_0%,_#0d0506_62%,_#090304_100%)] text-[#fef2f2] font-serif antialiased overflow-hidden select-none relative">
+
+    <!-- Full-viewport HTML5 Canvas for animated danger-themed outlined shapes -->
+    <canvas
+        id="dangerCanvas"
+        class="fixed top-0 left-0 w-screen h-screen block z-[1] pointer-events-none"
+        aria-hidden="true"
+    ></canvas>
+
+    <!-- Centered Minimalist Serif Typography -->
+    <main class="relative z-10 flex items-center justify-center min-h-screen w-full px-6 bg-transparent pointer-events-none">
+        <h1
+            class="font-serif font-normal tracking-tight text-[#fef2f2] text-center leading-tight"
+            style="font-size: clamp(2.5rem, 6vw, 5rem); text-shadow: 0 2px 24px rgba(9, 3, 4, 0.9);"
+        >
+            You are not Bibek
+        </h1>
+    </main>
+
+    <script>
+        /**
+         * Danger-Themed Animated Outlined Geometric Shapes
+         * Renders 55–75 sharp, outlined geometric primitives drifting briskly across a dark crimson viewport.
+         */
+        (function () {
+            const canvas = document.getElementById('dangerCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+
+            // Danger color palette
+            const PALETTE = [
+                '#ef4444', // Crimson
+                '#dc2626', // Deep Red
+                '#b91c1c', // Dark Scarlet
+                '#ea580c', // Burnt Orange
+                '#d97706', // Burnt Amber
+                '#e11d48', // Rose-Red
+                '#991b1b'  // Muted Blood Red
+            ];
+
+            // 10 sharper, tense outlined geometric primitives
+            const SHAPE_TYPES = [
+                'triangle',
+                'diamond',
+                'xmark',
+                'hexagon',
+                'pentagon',
+                'square',
+                'chevron',
+                'arc',
+                'circle',
+                'exclamationDash'
+            ];
+
+            // Viewport & pointer interaction state
+            let width = window.innerWidth || document.documentElement.clientWidth || 800;
+            let height = window.innerHeight || document.documentElement.clientHeight || 600;
+            let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+            const pointer = {
+                x: -9999,
+                y: -9999,
+                active: false,
+                radius: 175
+            };
+
+            let shapes = [];
+
+            /**
+             * Random float in [min, max)
+             */
+            function rand(min, max) {
+                return Math.random() * (max - min) + min;
+            }
+
+            /**
+             * Pick a random element from an array
+             */
+            function pick(arr) {
+                return arr[Math.floor(Math.random() * arr.length)];
+            }
+
+            /**
+             * Represents a single floating outlined geometric shape.
+             */
+            class DangerShape {
+                constructor() {
+                    this.type = pick(SHAPE_TYPES);
+                    this.color = pick(PALETTE);
+
+                    // Depth factor for subtle parallax & scale variation
+                    this.depth = rand(0.45, 1.0);
+
+                    // Base size scaled by depth
+                    this.size = rand(18, 46) * this.depth;
+
+                    // Crisp stroke opacity (0.35 to 0.72)
+                    this.opacity = rand(0.35, 0.72);
+
+                    // Initial placement across the viewport
+                    this.x = rand(0, width);
+                    this.y = rand(0, height);
+
+                    // Slightly brisker drift velocity for a subtle sense of tension
+                    const angle = rand(0, Math.PI * 2);
+                    const speed = rand(0.48, 1.25) * (0.55 + 0.55 * this.depth);
+                    this.baseVx = Math.cos(angle) * speed;
+                    this.baseVy = Math.sin(angle) * speed;
+
+                    // Interactive pointer repulsion velocity
+                    this.pushVx = 0;
+                    this.pushVy = 0;
+
+                    // Brisker continuous rotation
+                    this.rotation = rand(0, Math.PI * 2);
+                    this.rotationSpeed = rand(-0.015, 0.015) * (0.55 + 0.45 * this.depth);
+
+                    // Crisp outline stroke weight (1.5px to 2.25px)
+                    this.lineWidth = rand(1.5, 2.25);
+                }
+
+                /**
+                 * Update position, pointer repulsion, rotation, and edge wrapping.
+                 */
+                update(dtFactor) {
+                    if (pointer.active) {
+                        const dx = this.x - pointer.x;
+                        const dy = this.y - pointer.y;
+                        const distSq = dx * dx + dy * dy;
+                        const maxDist = pointer.radius + this.size * 0.5;
+
+                        if (distSq < maxDist * maxDist && distSq > 0.001) {
+                            const dist = Math.sqrt(distSq);
+                            const force = (1 - dist / maxDist) * 0.48 * this.depth;
+                            this.pushVx += (dx / dist) * force * dtFactor;
+                            this.pushVy += (dy / dist) * force * dtFactor;
+                        }
+                    }
+
+                    // Smooth exponential damping
+                    const damping = Math.pow(0.93, dtFactor);
+                    this.pushVx *= damping;
+                    this.pushVy *= damping;
+
+                    // Advance position and rotation
+                    this.x += (this.baseVx + this.pushVx) * dtFactor;
+                    this.y += (this.baseVy + this.pushVy) * dtFactor;
+                    this.rotation += this.rotationSpeed * dtFactor;
+
+                    // Seamless screen-edge wrapping
+                    const margin = this.size * 1.5;
+                    if (this.x < -margin) this.x = width + margin;
+                    else if (this.x > width + margin) this.x = -margin;
+
+                    if (this.y < -margin) this.y = height + margin;
+                    else if (this.y > height + margin) this.y = -margin;
+                }
+
+                /**
+                 * Draw the outlined primitive (stroke only, no fills).
+                 */
+                draw(context) {
+                    context.save();
+                    context.translate(this.x, this.y);
+                    context.rotate(this.rotation);
+                    context.globalAlpha = this.opacity;
+                    context.strokeStyle = this.color;
+                    context.lineWidth = this.lineWidth;
+                    context.lineCap = 'round';
+                    context.lineJoin = 'miter';
+
+                    const s = this.size;
+
+                    switch (this.type) {
+                        case 'triangle': {
+                            this.tracePolygon(context, 3, s * 0.58);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'diamond': {
+                            const rx = s * 0.36;
+                            const ry = s * 0.62;
+                            context.beginPath();
+                            context.moveTo(0, -ry);
+                            context.lineTo(rx, 0);
+                            context.lineTo(0, ry);
+                            context.lineTo(-rx, 0);
+                            context.closePath();
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'xmark': {
+                            const arm = s * 0.38;
+                            context.beginPath();
+                            context.moveTo(-arm, -arm);
+                            context.lineTo(arm, arm);
+                            context.moveTo(arm, -arm);
+                            context.lineTo(-arm, arm);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'hexagon': {
+                            this.tracePolygon(context, 6, s * 0.52);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'pentagon': {
+                            this.tracePolygon(context, 5, s * 0.52);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'square': {
+                            const half = s * 0.42;
+                            context.strokeRect(-half, -half, half * 2, half * 2);
+                            break;
+                        }
+
+                        case 'chevron': {
+                            const w = s * 0.48;
+                            const h = s * 0.34;
+                            context.beginPath();
+                            context.moveTo(-w, h);
+                            context.lineTo(0, -h);
+                            context.lineTo(w, h);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'arc': {
+                            context.beginPath();
+                            context.arc(0, 0, s * 0.48, 0, Math.PI * 1.15);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'circle': {
+                            context.beginPath();
+                            context.arc(0, 0, s * 0.44, 0, Math.PI * 2);
+                            context.stroke();
+                            break;
+                        }
+
+                        case 'exclamationDash': {
+                            // Sharp vertical bar + small hollow dot outline below
+                            context.beginPath();
+                            context.moveTo(0, -s * 0.52);
+                            context.lineTo(0, s * 0.16);
+                            context.stroke();
+
+                            context.beginPath();
+                            context.arc(0, s * 0.44, Math.max(2, s * 0.09), 0, Math.PI * 2);
+                            context.stroke();
+                            break;
+                        }
+                    }
+
+                    context.restore();
+                }
+
+                tracePolygon(context, sides, radius) {
+                    context.beginPath();
+                    for (let i = 0; i < sides; i++) {
+                        const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
+                        const px = Math.cos(a) * radius;
+                        const py = Math.sin(a) * radius;
+                        if (i === 0) context.moveTo(px, py);
+                        else context.lineTo(px, py);
+                    }
+                    context.closePath();
+                }
+            }
+
+            /**
+             * Target 55 to 75 shapes based on viewport area.
+             */
+            function getTargetShapeCount() {
+                const area = width * height;
+                return Math.max(55, Math.min(75, Math.round(area / 18500)));
+            }
+
+            /**
+             * Size canvas cleanly for high-DPI displays and populate shapes.
+             */
+            function resizeCanvas() {
+                width = window.innerWidth || document.documentElement.clientWidth || 800;
+                height = window.innerHeight || document.documentElement.clientHeight || 600;
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+                canvas.width = Math.floor(width * dpr);
+                canvas.height = Math.floor(height * dpr);
+                canvas.style.width = `${width}px`;
+                canvas.style.height = `${height}px`;
+
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                const targetCount = getTargetShapeCount();
+                if (shapes.length < targetCount) {
+                    while (shapes.length < targetCount) {
+                        shapes.push(new DangerShape());
+                    }
+                } else if (shapes.length > targetCount) {
+                    shapes.length = targetCount;
+                }
+            }
+
+            // Mouse & touch interaction listeners
+            window.addEventListener('mousemove', (e) => {
+                pointer.x = e.clientX;
+                pointer.y = e.clientY;
+                pointer.active = true;
+            }, { passive: true });
+
+            window.addEventListener('mouseleave', () => {
+                pointer.active = false;
+            }, { passive: true });
+
+            window.addEventListener('touchstart', (e) => {
+                if (e.touches && e.touches.length > 0) {
+                    pointer.x = e.touches[0].clientX;
+                    pointer.y = e.touches[0].clientY;
+                    pointer.active = true;
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchmove', (e) => {
+                if (e.touches && e.touches.length > 0) {
+                    pointer.x = e.touches[0].clientX;
+                    pointer.y = e.touches[0].clientY;
+                    pointer.active = true;
+                }
+            }, { passive: true });
+
+            window.addEventListener('touchend', () => {
+                pointer.active = false;
+            }, { passive: true });
+
+            window.addEventListener('resize', resizeCanvas);
+
+            // Main 60fps animation loop
+            let lastTime = performance.now();
+
+            function animate(now) {
+                const elapsed = Math.min(now - lastTime, 50);
+                lastTime = now;
+                const dtFactor = elapsed / 16.6667;
+
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.clearRect(0, 0, width, height);
+
+                for (let i = 0; i < shapes.length; i++) {
+                    shapes[i].update(dtFactor);
+                    shapes[i].draw(ctx);
+                }
+
+                window.requestAnimationFrame(animate);
+            }
+
+            // Initialize immediately and start animation loop
+            resizeCanvas();
+            lastTime = performance.now();
+            window.requestAnimationFrame(animate);
+        })();
+    </script>
+</body>
+</html>
