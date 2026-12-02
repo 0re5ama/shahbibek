@@ -12,7 +12,6 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use std::{env, net::SocketAddr, sync::Arc, time::Duration};
-use zeroize::Zeroizing;
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
 
@@ -35,11 +34,11 @@ async fn run() -> Result<(), &'static str> {
     if args.next().is_some()
         || !matches!(
             command.as_deref(),
-            None | Some("serve" | "check-production" | "migrate" | "set-secret")
+            None | Some("serve" | "check-production" | "migrate" | "setup-totp")
         )
     {
         return Err(
-            "Usage: shahbibek [--env-file FILE] [serve|check-production|migrate|set-secret]",
+            "Usage: shahbibek [--env-file FILE] [serve|check-production|migrate|setup-totp]",
         );
     }
     let config = Config::load()?;
@@ -79,21 +78,9 @@ async fn run() -> Result<(), &'static str> {
             .run(&pool)
             .await
             .map_err(|_| "Migration failed; inspect migration state in PostgreSQL"),
-        Some("set-secret") => {
-            let first = Zeroizing::new(
-                rpassword::prompt_password("New secret sequence: ")
-                    .map_err(|_| "Could not read from terminal")?,
-            );
-            let repeat = Zeroizing::new(
-                rpassword::prompt_password("Repeat secret sequence: ")
-                    .map_err(|_| "Could not read from terminal")?,
-            );
-            if *first != *repeat {
-                return Err("Sequences differed");
-            }
-            drop(repeat);
-            credentials::rotate(&pool, &config.key, first).await?;
-            println!("Secret sequence updated and active sessions revoked.");
+        Some("setup-totp") => {
+            credentials::setup(&pool, &config.key).await?;
+            println!("TOTP configured and active sessions revoked.");
             Ok(())
         }
         _ => serve(config, pool).await,
@@ -101,11 +88,14 @@ async fn run() -> Result<(), &'static str> {
 }
 
 async fn serve(config: Config, pool: PgPool) -> Result<(), &'static str> {
-    // Old executables can still start after an additive forward migration.
-    sqlx::query("SELECT 1 FROM auth_credential LIMIT 1")
-        .execute(&pool)
-        .await
-        .map_err(|_| "Authentication schema unavailable; run migrations first")?;
+    let seed: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT encrypted_seed FROM auth_totp_credential WHERE singleton")
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "Authentication schema unavailable; run migrations first")?;
+    if let Some(seed) = seed {
+        credentials::decrypt(&seed, &config.key)?;
+    }
     let secure = config.origin.starts_with("https://");
     let dev_vite = !config.production && env::var("DEV_VITE").as_deref() == Ok("true");
     let auth = Arc::new(auth::Auth::new(
@@ -133,10 +123,9 @@ async fn prune(auth: Arc<auth::Auth>) {
     let mut interval = tokio::time::interval(Duration::from_secs(600));
     loop {
         interval.tick().await;
-        auth.prune_suffixes();
         for sql in [
-            "DELETE FROM auth_attempt WHERE expires_at <= clock_timestamp()",
-            "DELETE FROM auth_session WHERE expires_at <= clock_timestamp()",
+            "DELETE FROM auth_totp_attempt WHERE expires_at <= clock_timestamp()",
+            "DELETE FROM auth_totp_session WHERE expires_at <= clock_timestamp()",
         ] {
             if sqlx::query(sql).execute(&auth.pool).await.is_err() {
                 eprintln!("Expired authentication state cleanup failed");

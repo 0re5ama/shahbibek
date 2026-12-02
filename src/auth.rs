@@ -1,5 +1,5 @@
 use crate::{
-    credentials::{Credential, Token, mac, printable, random_token},
+    credentials::{self, Credential, Token, mac, random_token},
     rate::{Limiter, Scope},
 };
 use axum::{
@@ -14,21 +14,18 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
 use cookie::{Cookie, SameSite, time::Duration as CookieDuration};
-use moka::sync::Cache;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
-    time::Duration,
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{Mutex, Semaphore};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 pub const LIFETIME_SECONDS: i32 = 3 * 60 * 60;
-const MAX_ACCEPTED: i16 = crate::credentials::MAX_LENGTH as i16;
+const MAX_FAILURES: i16 = 5;
 
 pub struct Auth {
     pub pool: PgPool,
@@ -37,25 +34,6 @@ pub struct Auth {
     proxy: Option<IpAddr>,
     secure: bool,
     limiter: Limiter,
-    suffixes: Cache<Token, Arc<Suffix>>,
-    shards: [Mutex<()>; 256],
-    hashing: Arc<Semaphore>,
-}
-
-#[derive(Zeroize)]
-#[zeroize(drop)]
-struct Suffix {
-    generation: Vec<u8>,
-    credential: String,
-    accepted: i16,
-    text: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct Attempt {
-    generation: Vec<u8>,
-    accepted: i16,
-    outcome: String,
 }
 
 pub type Failure = StatusCode;
@@ -75,12 +53,6 @@ impl Auth {
             proxy,
             secure,
             limiter: Limiter::default(),
-            suffixes: Cache::builder()
-                .max_capacity(32_768)
-                .time_to_live(Duration::from_secs(LIFETIME_SECONDS as u64))
-                .build(),
-            shards: std::array::from_fn(|_| Mutex::new(())),
-            hashing: Arc::new(Semaphore::new(2)),
         }
     }
 
@@ -171,10 +143,6 @@ impl Auth {
         Ok(())
     }
 
-    pub fn prune_suffixes(&self) {
-        self.suffixes.run_pending_tasks();
-    }
-
     pub fn allow_health(&self, headers: &HeaderMap, peer: SocketAddr) -> Result<(), Failure> {
         self.allow(headers, peer, Scope::Health, None)
     }
@@ -184,7 +152,7 @@ impl Auth {
             return Ok(false);
         };
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM auth_session
+            "SELECT EXISTS (SELECT 1 FROM auth_totp_session
                             WHERE token_digest = $1 AND expires_at > clock_timestamp())",
         )
         .bind(digest(&token))
@@ -198,91 +166,70 @@ impl Auth {
             return Ok(false);
         };
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM auth_attempt WHERE browser_id = $1
-                            AND outcome = 'rejected' AND expires_at > clock_timestamp())",
+            "SELECT EXISTS (SELECT 1 FROM auth_totp_attempt WHERE browser_id = $1
+                            AND failures = $2 AND expires_at > clock_timestamp())",
         )
         .bind(browser)
+        .bind(MAX_FAILURES)
         .fetch_one(&self.pool)
         .await
         .map_err(db_failure)
     }
 
-    async fn append(
+    async fn verify(
         &self,
         browser: Token,
-        character: char,
+        code: &str,
     ) -> Result<(Outcome, Option<Token>), Failure> {
-        // Keep volatile suffix changes in step with transaction commits within this process.
-        let _guard = self.shards[browser[0] as usize].lock().await;
         let mut tx = self.pool.begin().await.map_err(db_failure)?;
+        // Verification and rotation take the credential lock before modifying sessions.
+        // This also serializes use of a time step across different browsers and processes.
         let credential: Credential = sqlx::query_as(
-            "SELECT password_hash, verifier_tag, sequence_length FROM auth_credential
-             WHERE singleton FOR SHARE",
+            "SELECT encrypted_seed, last_used_step FROM auth_totp_credential
+             WHERE singleton FOR UPDATE",
         )
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_failure)?
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+
         sqlx::query(
-            "INSERT INTO auth_attempt (browser_id, generation, expires_at)
-             VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3))
-             ON CONFLICT (browser_id) DO UPDATE SET
-               generation = EXCLUDED.generation, accepted = 0, outcome = 'pending',
-               expires_at = EXCLUDED.expires_at
-             WHERE auth_attempt.expires_at <= clock_timestamp()",
+            "INSERT INTO auth_totp_attempt (browser_id, expires_at)
+             VALUES ($1, clock_timestamp() + make_interval(secs => $2))
+             ON CONFLICT (browser_id) DO UPDATE
+             SET failures = 0, expires_at = clock_timestamp() + make_interval(secs => $2)
+             WHERE auth_totp_attempt.expires_at <= clock_timestamp()",
         )
         .bind(browser)
-        .bind(random_token())
         .bind(LIFETIME_SECONDS)
         .execute(&mut *tx)
         .await
         .map_err(db_failure)?;
-        let attempt: Attempt = sqlx::query_as(
-            "SELECT generation, accepted, outcome FROM auth_attempt
-             WHERE browser_id = $1 FOR UPDATE",
+        let failures: i16 = sqlx::query_scalar(
+            "SELECT failures FROM auth_totp_attempt WHERE browser_id = $1 FOR UPDATE",
         )
         .bind(browser)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_failure)?;
-        if attempt.outcome == "rejected" {
+        if failures >= MAX_FAILURES {
             return Ok((Outcome::Rejected, None));
         }
-        if attempt.outcome != "pending" || attempt.accepted >= MAX_ACCEPTED {
-            return Ok((Outcome::Reload, None));
-        }
 
-        let mut text = Zeroizing::new(String::with_capacity(4 * usize::from(MAX_ACCEPTED as u16)));
-        if let Some(previous) = self.suffixes.get(&browser)
-            && previous.generation == attempt.generation
-            && previous.credential == credential.password_hash
-            && previous.accepted == attempt.accepted
-        {
-            text.push_str(&previous.text);
-        }
-        text.push(character);
-        let accepted = attempt.accepted + 1;
-
-        let credential_version = credential.password_hash.clone();
-        let matched = if let Some(candidate) = credential.candidate(&text, &self.key) {
-            let slot = Arc::clone(&self.hashing)
-                .try_acquire_owned()
-                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-            let candidate = Zeroizing::new(candidate.to_owned());
-            tokio::task::spawn_blocking(move || {
-                let _slot = slot;
-                credential.verify(&candidate)
-            })
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        } else {
-            false
-        };
-
-        let (outcome, token) = if matched {
+        let seed = credentials::decrypt(&credential.encrypted_seed, &self.key)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let current = credentials::current_step().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let matched = credentials::matching_step(&seed, code, current)
+            .filter(|&step| step > credential.last_used_step);
+        let (outcome, token) = if let Some(step) = matched {
+            sqlx::query("UPDATE auth_totp_credential SET last_used_step = $1 WHERE singleton")
+                .bind(step)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_failure)?;
             let token = random_token();
             sqlx::query(
-                "INSERT INTO auth_session (token_digest, expires_at)
+                "INSERT INTO auth_totp_session (token_digest, expires_at)
                  VALUES ($1, clock_timestamp() + make_interval(secs => $2))",
             )
             .bind(digest(&token))
@@ -290,46 +237,38 @@ impl Auth {
             .execute(&mut *tx)
             .await
             .map_err(db_failure)?;
+            sqlx::query("DELETE FROM auth_totp_attempt WHERE browser_id = $1")
+                .bind(browser)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_failure)?;
             (Outcome::Authenticated, Some(token))
-        } else if accepted == MAX_ACCEPTED {
-            (Outcome::Rejected, None)
         } else {
-            (Outcome::Pending { accepted }, None)
+            let failures = failures + 1;
+            let rejected = failures == MAX_FAILURES;
+            sqlx::query(
+                "UPDATE auth_totp_attempt SET failures = $2,
+                   expires_at = CASE WHEN $3 THEN clock_timestamp() + make_interval(secs => $4)
+                                     ELSE expires_at END
+                 WHERE browser_id = $1",
+            )
+            .bind(browser)
+            .bind(failures)
+            .bind(rejected)
+            .bind(LIFETIME_SECONDS)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_failure)?;
+            let outcome = if rejected {
+                Outcome::Rejected
+            } else {
+                Outcome::Incorrect {
+                    remaining: MAX_FAILURES - failures,
+                }
+            };
+            (outcome, None)
         };
-
-        let (state, terminal) = match outcome {
-            Outcome::Authenticated => ("authenticated", true),
-            Outcome::Rejected => ("rejected", true),
-            _ => ("pending", false),
-        };
-        sqlx::query(
-            "UPDATE auth_attempt SET accepted = $2, outcome = $3,
-                 expires_at = CASE WHEN $4 THEN clock_timestamp() + make_interval(secs => $5)
-                                   ELSE expires_at END
-             WHERE browser_id = $1",
-        )
-        .bind(browser)
-        .bind(accepted)
-        .bind(state)
-        .bind(terminal)
-        .bind(LIFETIME_SECONDS)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_failure)?;
         tx.commit().await.map_err(db_failure)?;
-        if terminal {
-            self.suffixes.invalidate(&browser);
-        } else {
-            self.suffixes.insert(
-                browser,
-                Arc::new(Suffix {
-                    generation: attempt.generation,
-                    credential: credential_version,
-                    accepted,
-                    text: std::mem::take(&mut *text),
-                }),
-            );
-        }
         Ok((outcome, token))
     }
 }
@@ -359,40 +298,36 @@ pub async fn browser(
         .into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ZeroizeOnDrop)]
 #[serde(deny_unknown_fields)]
-pub struct Character {
-    character: String,
+pub struct Code {
+    code: String,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Outcome {
-    Pending { accepted: i16 },
+    Incorrect { remaining: i16 },
     Authenticated,
     Rejected,
-    Reload,
 }
 
-pub async fn character(
+pub async fn verify(
     State(auth): State<Arc<Auth>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    input: Result<Json<Character>, JsonRejection>,
+    input: Result<Json<Code>, JsonRejection>,
 ) -> Result<Response, Failure> {
     auth.mutating_request(&headers)?;
     let browser = auth
         .token(&headers, false)
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    auth.allow(&headers, peer, Scope::Character, Some(browser))?;
+    auth.allow(&headers, peer, Scope::Verify, Some(browser))?;
     let Json(input) = input.map_err(|error| error.status())?;
-    let text = Zeroizing::new(input.character);
-    let mut characters = text.chars();
-    let first = characters
-        .next()
-        .filter(|&first| printable(first) && characters.next().is_none())
-        .ok_or(StatusCode::BAD_REQUEST)?;
-    let (outcome, token) = auth.append(browser, first).await?;
+    if !credentials::valid_code(&input.code) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let (outcome, token) = auth.verify(browser, &input.code).await?;
     let mut response = Json(outcome).into_response();
     if let Some(token) = token {
         response.headers_mut().insert(
@@ -418,7 +353,7 @@ pub async fn logout(
     let token = auth.token(&headers, true).ok_or(StatusCode::UNAUTHORIZED)?;
     empty_body(body)?;
     let revoked = sqlx::query(
-        "DELETE FROM auth_session WHERE token_digest = $1 AND expires_at > clock_timestamp()",
+        "DELETE FROM auth_totp_session WHERE token_digest = $1 AND expires_at > clock_timestamp()",
     )
     .bind(digest(&token))
     .execute(&auth.pool)

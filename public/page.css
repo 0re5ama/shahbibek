@@ -73,7 +73,7 @@ h1:focus { outline: none; }
     outline: 1px solid #a5b4fc;
     color: #f3f4f6;
 }
-#sequence {
+#totp-code {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -83,3 +83,11 @@ h1:focus { outline: none; }
 }
 #auth p { margin: 0.25rem 0 0; }
 #auth p:empty { margin: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    main { transition: opacity 500ms ease, transform 550ms ease; }
+    [data-page="authenticated"] main {
+        opacity: 0;
+        transform: scale(0.985);
+    }
+}

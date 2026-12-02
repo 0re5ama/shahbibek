@@ -20,13 +20,13 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
 ./scripts/dev.sh
 ```
 
-Open the Vite URL printed by the script. Vite proxies the public pages, dashboard document and APIs to Axum and serves the dashboard source with HMR. The script installs frontend dependencies if needed and applies local migrations. In a second terminal, set or rotate the sequence with the interactive CLI.
+Open the Vite URL printed by the script. Vite proxies the public pages, dashboard document and APIs to Axum and serves the dashboard source with HMR. The script installs frontend dependencies if needed and applies local migrations. In a second terminal, enroll or rotate your authenticator from a private interactive terminal.
 
 ```sh
-cargo run --locked -- --env-file .env set-secret
+cargo run --locked -- --env-file .env setup-totp
 ```
 
-Focus the sign-in hint and type the sequence on a desktop keyboard. The first matching contiguous sequence signs in, including a match ending on character 30. After 30 accepted characters without a match, the browser session is locked out for three hours.
+Add the displayed setup key to your authenticator and confirm with its current code. Wait for the next code before signing in. Focus the sign-in hint and enter six digits. The page submits on the sixth digit and supports Backspace while entering the code. Five failed codes lock that browser out for three hours. A successful sign-in lasts three hours.
 
 ## Validation
 

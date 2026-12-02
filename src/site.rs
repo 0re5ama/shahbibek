@@ -56,7 +56,7 @@ pub fn router(auth: Arc<Auth>, dev_vite: bool) -> Router {
         .route("/api/health", get(health))
         .route("/api/dashboard", get(dashboard_data))
         .route("/api/auth/browser", post(auth::browser))
-        .route("/api/auth/character", post(auth::character))
+        .route("/api/auth/verify", post(auth::verify))
         .route("/api/logout", post(auth::logout))
         .layer(DefaultBodyLimit::max(128))
         .layer(middleware::map_response(headers))

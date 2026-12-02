@@ -5,7 +5,7 @@ use std::{collections::HashMap, hash::Hash, net::IpAddr, sync::Mutex, time::Inst
 pub enum Scope {
     Access,
     NewBrowser,
-    Character,
+    Verify,
     Health,
 }
 
@@ -43,12 +43,12 @@ impl Limiter {
         let (global_limit, ip_limit) = match scope {
             Scope::Access => (1800, 120),
             Scope::NewBrowser => (120, 12),
-            Scope::Character => (2400, 240),
+            Scope::Verify => (30, 10),
             Scope::Health => (600, 120),
         };
-        if scope == Scope::Character
+        if scope == Scope::Verify
             && let Some(browser) = browser
-            && !take(&mut windows.browser, browser, now, 90)
+            && !take(&mut windows.browser, browser, now, 10)
         {
             return false;
         }

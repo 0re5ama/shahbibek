@@ -63,6 +63,19 @@
     };
 
     let shapes = [];
+    let activeDigits = 0;
+    let submittedAt = -Infinity;
+    let incorrectAt = -Infinity;
+    let authenticatedAt = -Infinity;
+
+    function ease(value) {
+        const clamped = Math.max(0, Math.min(1, value));
+        return clamped * clamped * (3 - 2 * clamped);
+    }
+
+    function wave(elapsed, duration) {
+        return elapsed > 0 && elapsed < duration ? Math.sin(Math.PI * elapsed / duration) : 0;
+    }
 
     /**
      * Random float in [min, max)
@@ -117,6 +130,7 @@
 
             // Crisp outline stroke weight (1.5px to 2.25px)
             this.lineWidth = rand(1.5, 2.25);
+            this.activation = 0;
         }
 
         /**
@@ -159,17 +173,23 @@
         /**
          * Draw the outlined primitive (stroke only, no fill).
          */
-        draw(context) {
+        draw(context, effect) {
+            const { pulse, ripple, resolve } = effect;
             context.save();
-            context.translate(this.x, this.y);
+            context.translate(
+                this.x + (width / 2 - this.x) * resolve * 0.14,
+                this.y + (height / 2 - this.y) * resolve * 0.14,
+            );
             context.rotate(this.rotation);
-            context.globalAlpha = this.opacity;
-            context.strokeStyle = this.color;
-            context.lineWidth = this.lineWidth;
+            context.globalAlpha = Math.min(1,
+                this.opacity + this.activation * 0.22 + pulse * 0.1 + ripple * 0.18,
+            ) * (1 - resolve);
+            context.strokeStyle = ripple > 0.15 ? '#fb7185' : this.color;
+            context.lineWidth = this.lineWidth + this.activation * 0.4;
             context.lineCap = 'round';
             context.lineJoin = danger ? 'miter' : 'round';
 
-            const s = this.size;
+            const s = this.size * (1 + this.activation * 0.12 + pulse * 0.10 - ripple * 0.22);
 
             switch (this.type) {
                 case 'circle': {
@@ -387,16 +407,25 @@
     let lastTime = performance.now();
     let frame;
 
-    function draw(dtFactor) {
+    function draw(dtFactor, now = performance.now()) {
         ctx.clearRect(0, 0, width, height);
-        for (const shape of shapes) {
+        const motion = !reducedMotion.matches && !danger;
+        const pulse = motion ? wave(now - submittedAt, 420) : 0;
+        const resolve = motion ? ease((now - authenticatedAt) / 550) : 0;
+        const radius = Math.hypot(width, height) / 2;
+        for (const [index, shape] of shapes.entries()) {
             if (dtFactor) shape.update(dtFactor);
-            shape.draw(ctx);
+            const active = Number(!danger && index < activeDigits);
+            // Removing a digit lets its shape contract back to the ambient size.
+            shape.activation += (active - shape.activation) * (motion ? 1 - 0.78 ** dtFactor : 1);
+            const distance = Math.hypot(shape.x - width / 2, shape.y - height / 2);
+            const ripple = motion ? wave(now - incorrectAt - 430 * distance / radius, 210) : 0;
+            shape.draw(ctx, { pulse, ripple, resolve });
         }
     }
 
     function animate(now) {
-        draw(Math.min(now - lastTime, 50) / 16.6667);
+        draw(Math.min(now - lastTime, 50) / 16.6667, now);
         lastTime = now;
         frame = window.requestAnimationFrame(animate);
     }
@@ -415,6 +444,21 @@
     window.addEventListener('touchcancel', () => { pointer.active = false; }, { passive: true });
     reducedMotion.addEventListener('change', refresh);
     if (!danger) {
+        window.addEventListener('bibek:progress', ({ detail }) => {
+            activeDigits = detail;
+            if (reducedMotion.matches) draw(0);
+        });
+        window.addEventListener('bibek:submit', () => {
+            submittedAt = performance.now();
+        });
+        window.addEventListener('bibek:incorrect', () => {
+            activeDigits = 0;
+            incorrectAt = performance.now();
+            if (reducedMotion.matches) draw(0);
+        });
+        window.addEventListener('bibek:authenticated', () => {
+            authenticatedAt = performance.now();
+        });
         window.addEventListener('bibek:rejected', () => {
             danger = true;
             shapes = [];
