@@ -18,7 +18,6 @@ use std::{
 
 const TEMPLATE: &str = include_str!("../public/page.html");
 const SHAPES: &str = include_str!("../public/shapes.js");
-const INPUT: &str = include_str!("../public/auth-input.html");
 const AUTH_JS: &str = include_str!("../public/auth.js");
 static STYLE: LazyLock<String> = LazyLock::new(|| {
     let css = include_str!("../public/page.css").replace(
@@ -72,7 +71,7 @@ async fn headers(mut response: Response) -> Response {
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert("no-store".parse().unwrap());
-    headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    headers.insert(header::REFERRER_POLICY, "same-origin".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(
         "permissions-policy",
@@ -95,13 +94,12 @@ async fn home(
 
 fn public_page(rejected: bool) -> Response {
     let nonce = STANDARD.encode(random_token());
-    let (page, title, input, script, connect) = if rejected {
-        ("rejected", "You are not Bibek", "", String::new(), "'none'")
+    let (page, title, script, connect) = if rejected {
+        ("rejected", "You are not Bibek", String::new(), "'none'")
     } else {
         (
             "question",
             "Are you Bibek?",
-            INPUT,
             format!("<script nonce=\"{nonce}\">{AUTH_JS}</script>"),
             "'self'",
         )
@@ -112,7 +110,6 @@ fn public_page(rejected: bool) -> Response {
         .replace("@@NONCE@@", &nonce)
         .replace("@@STYLE@@", &STYLE)
         .replace("@@SHAPES@@", SHAPES)
-        .replace("@@INPUT@@", input)
         .replace("@@AUTH@@", &script);
     let csp = format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}';          font-src data:; img-src data:; connect-src {connect};          base-uri 'none'; frame-ancestors 'none'; form-action 'none'"

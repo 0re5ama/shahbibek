@@ -8,7 +8,7 @@ export default defineConfig(({ command }) => ({
   server: {
     proxy: {
       '^/(?:api(?:/|$)|(?:you-are-not-bibek|dashboard/?)?(?:[?].*)?$)': {
-        target: process.env.VITE_BACKEND ?? 'http://127.0.0.1:8080',
+        target: process.env.VITE_BACKEND ?? 'http://localhost:8080',
       },
     },
     fs: {

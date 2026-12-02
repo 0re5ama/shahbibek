@@ -34,7 +34,12 @@ impl Config {
         {
             return Err("APP_KEY must encode 32 random bytes as unpadded base64url");
         }
-        let bind: SocketAddr = required("APP_BIND")?
+        let bind_value = required("APP_BIND")?;
+        let bind_value = bind_value
+            .strip_prefix("localhost:")
+            .map(|port| format!("127.0.0.1:{port}"))
+            .unwrap_or(bind_value);
+        let bind: SocketAddr = bind_value
             .parse()
             .map_err(|_| "APP_BIND must be an IP address and port")?;
         if !bind.ip().is_loopback() || bind.port() == 0 || !bind.is_ipv4() {

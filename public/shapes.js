@@ -63,9 +63,11 @@
     };
 
     let shapes = [];
-    let activeDigits = 0;
-    let submittedAt = -Infinity;
+    const animationConfig = { digitPulseDuration: 200, digitPeakScale: 1.15, digitOpacityIncrease: 0.25 };
+    let digitFeedback = { shapes: [], at: -Infinity, contraction: false };
+    let clearAt = -Infinity;
     let incorrectAt = -Infinity;
+    let errorAt = -Infinity;
     let authenticatedAt = -Infinity;
 
     function ease(value) {
@@ -130,7 +132,6 @@
 
             // Crisp outline stroke weight (1.5px to 2.25px)
             this.lineWidth = rand(1.5, 2.25);
-            this.activation = 0;
         }
 
         /**
@@ -174,22 +175,25 @@
          * Draw the outlined primitive (stroke only, no fill).
          */
         draw(context, effect) {
-            const { pulse, ripple, resolve } = effect;
+            const { pulse, ripple, resolve, digit, contraction, clearRipple } = effect;
+            const dx = this.x - width / 2;
+            const dy = this.y - height / 2;
+            const distance = Math.hypot(dx, dy) || 1;
             context.save();
             context.translate(
-                this.x + (width / 2 - this.x) * resolve * 0.14,
-                this.y + (height / 2 - this.y) * resolve * 0.14,
+                this.x + (width / 2 - this.x) * resolve * 0.14 + dx / distance * clearRipple * 8,
+                this.y + (height / 2 - this.y) * resolve * 0.14 + dy / distance * clearRipple * 8,
             );
             context.rotate(this.rotation);
             context.globalAlpha = Math.min(1,
-                this.opacity + this.activation * 0.22 + pulse * 0.1 + ripple * 0.18,
+                this.opacity * (1 + digit * animationConfig.digitOpacityIncrease) + pulse * 0.1 + ripple * 0.18,
             ) * (1 - resolve);
             context.strokeStyle = ripple > 0.15 ? '#fb7185' : this.color;
-            context.lineWidth = this.lineWidth + this.activation * 0.4;
+            context.lineWidth = this.lineWidth;
             context.lineCap = 'round';
             context.lineJoin = danger ? 'miter' : 'round';
 
-            const s = this.size * (1 + this.activation * 0.12 + pulse * 0.10 - ripple * 0.22);
+            const s = this.size * (1 + digit * (animationConfig.digitPeakScale - 1) - contraction * 0.08 + pulse * 0.10 - ripple * 0.22);
 
             switch (this.type) {
                 case 'circle': {
@@ -410,17 +414,19 @@
     function draw(dtFactor, now = performance.now()) {
         ctx.clearRect(0, 0, width, height);
         const motion = !reducedMotion.matches && !danger;
-        const pulse = motion ? wave(now - submittedAt, 420) : 0;
+        const pulse = motion ? wave(now - errorAt, 900) * 0.5 : 0;
         const resolve = motion && Number.isFinite(authenticatedAt) ? ease((now - authenticatedAt) / 550) : 0;
         const radius = Math.hypot(width, height) / 2;
-        for (const [index, shape] of shapes.entries()) {
+        for (const shape of shapes) {
             if (dtFactor) shape.update(dtFactor);
-            const active = Number(!danger && index < activeDigits);
-            // Removing a digit lets its shape contract back to the ambient size.
-            shape.activation += (active - shape.activation) * (motion ? 1 - 0.78 ** dtFactor : 1);
             const distance = Math.hypot(shape.x - width / 2, shape.y - height / 2);
             const ripple = motion ? wave(now - incorrectAt - 430 * distance / radius, 210) : 0;
-            shape.draw(ctx, { pulse, ripple, resolve });
+            const feedbackWave = motion && digitFeedback.shapes.includes(shape)
+                ? wave(now - digitFeedback.at, animationConfig.digitPulseDuration) : 0;
+            const clearRipple = motion ? wave(now - clearAt - 300 * distance / radius, 250) : 0;
+            shape.draw(ctx, { pulse, ripple, resolve,
+                digit: digitFeedback.contraction ? 0 : feedbackWave,
+                contraction: digitFeedback.contraction ? feedbackWave : 0, clearRipple });
         }
     }
 
@@ -444,18 +450,28 @@
     window.addEventListener('touchcancel', () => { pointer.active = false; }, { passive: true });
     reducedMotion.addEventListener('change', refresh);
     if (!danger) {
-        window.addEventListener('bibek:progress', ({ detail }) => {
-            activeDigits = detail;
-            if (reducedMotion.matches) draw(0);
-        });
-        window.addEventListener('bibek:submit', () => {
-            submittedAt = performance.now();
+        function selectFeedback(count, contraction = false) {
+            const heading = document.querySelector('h1')?.getBoundingClientRect();
+            const x = heading ? heading.left + heading.width / 2 : width / 2;
+            const y = heading ? heading.top + heading.height / 2 : height / 2;
+            digitFeedback = {
+                shapes: [...shapes].sort((a, b) =>
+                    Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)
+                ).slice(0, count),
+                at: performance.now(), contraction,
+            };
+        }
+        window.addEventListener('bibek:digit', ({ detail }) => selectFeedback(detail));
+        window.addEventListener('bibek:backspace', ({ detail }) => selectFeedback(detail, true));
+        window.addEventListener('bibek:clear', () => {
+            digitFeedback.shapes = [];
+            clearAt = performance.now();
         });
         window.addEventListener('bibek:incorrect', () => {
-            activeDigits = 0;
             incorrectAt = performance.now();
             if (reducedMotion.matches) draw(0);
         });
+        window.addEventListener('bibek:error', () => { errorAt = performance.now(); });
         window.addEventListener('bibek:authenticated', () => {
             authenticatedAt = performance.now();
         });

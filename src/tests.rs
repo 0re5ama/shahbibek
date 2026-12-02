@@ -79,6 +79,19 @@ async fn rejection_and_unauthenticated_guards_work_without_database() {
         .connect_lazy("postgresql://nobody@127.0.0.1:1/unreachable")
         .unwrap();
     let app = app(pool);
+    let response = send(&app, "GET", "/", "", "").await;
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "same-origin");
+    let mut null_origin = Request::post("/api/auth/browser")
+        .header(header::ORIGIN, "null")
+        .body(Body::empty())
+        .unwrap();
+    null_origin.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:48127".parse::<SocketAddr>().unwrap(),
+    ));
+    assert_eq!(
+        app.clone().oneshot(null_origin).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
     for path in ["/api/dashboard", "/api/logout", "/api/auth/verify"] {
         let method = if path == "/api/dashboard" {
             "GET"

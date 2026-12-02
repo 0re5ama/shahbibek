@@ -6,8 +6,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
   { echo 'Development requires APP_ENV=development.' >&2; exit 1; }
 bind=$(node --env-file=.env -p 'process.env.APP_BIND')
 origin=$(node --env-file=.env -p 'process.env.APP_ORIGIN')
-[[ "$origin" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]] ||
-  { echo 'Set APP_ORIGIN to the local Vite origin at http://127.0.0.1:<port>.' >&2; exit 1; }
+[[ "$origin" =~ ^http://localhost:([0-9]+)$ ]] ||
+  { echo 'Set APP_ORIGIN to the local Vite origin at http://localhost:<port>.' >&2; exit 1; }
 port=${BASH_REMATCH[1]}
 if [[ ! -f web/node_modules/vite/bin/vite.js ]]; then
   npm --prefix web ci --no-audit --no-fund
@@ -24,6 +24,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 VITE_BACKEND="http://$bind" node web/node_modules/vite/bin/vite.js web \
-  --host 127.0.0.1 --port "$port" --strictPort &
+  --host localhost --port "$port" --strictPort &
 frontend=$!
 wait -n "$backend" "$frontend"

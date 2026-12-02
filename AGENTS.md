@@ -7,3 +7,5 @@
 - Use stable Rust and the committed Cargo and npm lockfiles. Build the dashboard before running Cargo commands with `embed-dashboard` or `--all-features`.
 - Run the README validation commands and deployment simulations when changing the foundation. Use a disposable PostgreSQL server for integration tests.
 - Keep production configuration outside release artifacts. Use the deployment guide for manual setup, activation and rollback.
+
+- Use localhost for local development origins and binds.
