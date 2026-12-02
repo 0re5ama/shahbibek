@@ -1,0 +1,55 @@
+# Within Nginx's http context. Replace every @...@ placeholder.
+limit_req_zone $binary_remote_addr zone=shahbibek_auth:10m rate=12r/s;
+limit_req_zone $binary_remote_addr zone=shahbibek_health:1m rate=2r/s;
+limit_conn_zone $binary_remote_addr zone=shahbibek_connections:10m;
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @SITE_HOST@;
+    ssl_certificate @TLS_CERTIFICATE@;
+    ssl_certificate_key @TLS_PRIVATE_KEY@;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # For Cloudflare, load current official IPv4 and IPv6 set_real_ip_from entries.
+    # Keep these two directives disabled together until you install the trusted list.
+    # include /etc/nginx/shahbibek-cloudflare-real-ip.conf;
+    # real_ip_header CF-Connecting-IP;
+    # ssl_client_certificate @ORIGIN_PULL_CA@;
+    # ssl_verify_client on;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 1k;
+    client_body_timeout 8s;
+    client_header_timeout 8s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn shahbibek_connections 16;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 12s;
+    proxy_send_timeout 8s;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $server_name;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Forwarded "";
+
+    location /api/auth/ {
+        limit_req zone=shahbibek_auth burst=40 nodelay;
+        # Default Nginx formats record URIs. Keep auth traffic out of access logs.
+        access_log off;
+        proxy_pass http://@APP_BIND@;
+    }
+
+    location = /api/health {
+        limit_req zone=shahbibek_health burst=5 nodelay;
+        proxy_pass http://@APP_BIND@;
+    }
+
+    location / {
+        proxy_pass http://@APP_BIND@;
+    }
+}

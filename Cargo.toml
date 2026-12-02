@@ -1,0 +1,32 @@
+[package]
+name = "shahbibek"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+embed-dashboard = ["dep:rust-embed"]
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+axum = "0.8"
+base64 = "0.22"
+cookie = "0.18"
+dotenvy = "0.15"
+getrandom = "0.4"
+hmac = "0.12"
+moka = { version = "0.12", features = ["sync"] }
+rpassword = "7"
+rust-embed = { version = "8", optional = true, features = ["debug-embed"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+subtle = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+unicode-general-category = "1"
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+strip = true

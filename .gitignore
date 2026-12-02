@@ -1,0 +1,7 @@
+/target/
+/bin/
+/.env
+/.deploy.env
+/web/node_modules/
+/web/dist/
+/web/.env*

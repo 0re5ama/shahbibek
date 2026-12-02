@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+# Install this entrypoint and its helper scripts as root. Never execute transferred shell code.
+[[ $EUID == 0 && $# == 5 ]] || exit 2
+config=/etc/shahbibek/deploy-dir
+[[ -f "$config" && ! -L "$config" && $(stat -c '%u:%a' "$config") == '0:644' ]] || exit 2
+[[ $1 == "$(cat "$config")" && $1 =~ ^/var/www/[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2
+[[ $2 =~ ^[1-9][0-9]?$ && ( $3 == true || $3 == false ) && $5 =~ ^[0-9a-f]{64}$ ]] || exit 2
+case $(uname -m) in
+  x86_64) target=linux-amd64 ;;
+  aarch64|arm64) target=linux-arm64 ;;
+  *) exit 2 ;;
+esac
+[[ $4 == "$target" ]] || exit 2
+umask 077
+cd /
+stage=$(mktemp -d /var/tmp/shahbibek-deploy.XXXXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+# Fail closed on oversized or stalled uploads.
+limit=$((128 * 1024 * 1024))
+timeout 120s head -c "$((limit + 1))" > "$stage/shahbibek"
+[[ $(stat -c '%s' "$stage/shahbibek") -le $limit ]] || exit 2
+printf '%s  shahbibek\n' "$5" > "$stage/incoming.sha256"
+(cd "$stage" && sha256sum --check --strict --status incoming.sha256)
+printf '%s\n' "$target" > "$stage/target"
+(cd "$stage" && sha256sum shahbibek target > SHA256SUMS)
+exec_status=0
+/usr/bin/env -i PATH="$PATH" LC_ALL=C HOME=/root /bin/bash \
+  /usr/local/lib/shahbibek-deploy/deploy.sh "$1" "$2" "$3" "$stage" || exec_status=$?
+exit "$exec_status"
